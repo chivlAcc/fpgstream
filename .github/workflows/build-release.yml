@@ -5,8 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to create (empty = build and verify only)
-        required: false
+        description: Release tag (-ffmpeg-VERSION is added if missing)
+        required: true
+        default: v1.0.1
 
 permissions:
   contents: read
@@ -73,7 +74,6 @@ jobs:
 
   release:
     needs: [build, verify-windows]
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -85,9 +85,15 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
         run: |
           cd in
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            case "$TAG" in
+              *-ffmpeg-*) ;;
+              *) TAG="$TAG-ffmpeg-$(sed -n 's/^FFMPEG_VERSION=//p' versions-linux-x86_64.env)" ;;
+            esac
+          fi
           bins="fpgstream-linux-x86_64 fpgstream-linux-aarch64 fpgstream-windows-x86_64.exe"
           sha256sum -c ./*.sha256
           sha256sum $bins > SHA256SUMS.txt
@@ -98,5 +104,10 @@ jobs:
             for b in $bins; do echo "| $b | $(stat -c %s $b) | $(sha256sum $b | cut -d' ' -f1) |"; done
             echo; echo '```'; cat versions-linux-x86_64.env; echo '```'
           } > notes.md
-          gh release create "$TAG" $bins SHA256SUMS.txt fpgstream-sources.tar.gz \
-            --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md
+          files="$bins SHA256SUMS.txt fpgstream-sources.tar.gz"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" $files --clobber
+          else
+            gh release create "$TAG" $files --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md
+          fi
+          echo "Release: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
