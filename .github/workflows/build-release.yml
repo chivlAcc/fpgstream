@@ -18,12 +18,13 @@ jobs:
       versions: ${{ steps.v.outputs.versions }}
     steps:
       - uses: actions/checkout@v6
+      - run: chmod +x scripts/*.sh
       - id: v
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           case "$TAG" in *-ffmpeg-*) export FFMPEG_VERSION="${TAG##*-ffmpeg-}" ;; esac
-          ./scripts/build.sh --print-versions > versions.env
+          bash scripts/build.sh --print-versions > versions.env
           cat versions.env
           { echo 'versions<<END'; cat versions.env; echo END; } >> "$GITHUB_OUTPUT"
 
@@ -39,6 +40,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
+      - run: chmod +x scripts/*.sh
       - name: Pin versions
         env:
           VERSIONS: ${{ needs.resolve.outputs.versions }}
@@ -48,7 +50,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 nasm meson ninja-build cmake pkg-config
-      - run: ./scripts/build.sh --target ${{ matrix.target }}
+      - run: bash scripts/build.sh --target ${{ matrix.target }}
+      - run: bash scripts/build-app.sh ${{ matrix.target }}
       - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.target }}
@@ -66,6 +69,7 @@ jobs:
           path: dist
       - shell: bash
         run: bash scripts/smoke.sh ./dist/fpgstream-windows-x86_64.exe 'C\:/Windows/Fonts/arial.ttf'
+      - run: ./dist/youstream-windows-x86_64.exe --show-config
 
   release:
     needs: [build, verify-windows]
@@ -84,7 +88,7 @@ jobs:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           cd in
-          bins="fpgstream-linux-x86_64 fpgstream-linux-aarch64 fpgstream-windows-x86_64.exe"
+          bins="fpgstream-linux-x86_64 fpgstream-linux-aarch64 fpgstream-windows-x86_64.exe youstream-linux-x86_64 youstream-linux-aarch64 youstream-windows-x86_64.exe"
           sha256sum -c ./*.sha256
           sha256sum $bins > SHA256SUMS.txt
           tar -czf fpgstream-sources.tar.gz sources
