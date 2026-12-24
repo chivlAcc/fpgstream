@@ -1,0 +1,5 @@
+/build/
+/dist/
+fpgstream-linux-*
+*.exe
+SHA256SUMS.txt

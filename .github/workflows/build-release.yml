@@ -1,0 +1,98 @@
+name: build-release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to create (empty = build and verify only)
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    outputs:
+      versions: ${{ steps.v.outputs.versions }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: v
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          case "$TAG" in *-ffmpeg-*) export FFMPEG_VERSION="${TAG##*-ffmpeg-}" ;; esac
+          ./scripts/build.sh --print-versions > versions.env
+          cat versions.env
+          { echo 'versions<<END'; cat versions.env; echo END; } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x86_64, runner: ubuntu-24.04 }
+          - { target: linux-aarch64, runner: ubuntu-24.04-arm }
+          - { target: windows-x86_64, runner: ubuntu-24.04 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Pin versions
+        env:
+          VERSIONS: ${{ needs.resolve.outputs.versions }}
+        run: echo "$VERSIONS" >> "$GITHUB_ENV"
+      - name: Install MinGW toolchain
+        if: matrix.target == 'windows-x86_64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 nasm meson ninja-build cmake pkg-config
+      - run: ./scripts/build.sh --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+
+  verify-windows:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with:
+          name: windows-x86_64
+          path: dist
+      - shell: bash
+        run: bash scripts/smoke.sh ./dist/fpgstream-windows-x86_64.exe 'C\:/Windows/Fonts/arial.ttf'
+
+  release:
+    needs: [build, verify-windows]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: in
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          cd in
+          bins="fpgstream-linux-x86_64 fpgstream-linux-aarch64 fpgstream-windows-x86_64.exe"
+          sha256sum -c ./*.sha256
+          sha256sum $bins > SHA256SUMS.txt
+          tar -czf fpgstream-sources.tar.gz sources
+          {
+            echo '| Binary | Bytes | SHA-256 |'
+            echo '|---|---|---|'
+            for b in $bins; do echo "| $b | $(stat -c %s $b) | $(sha256sum $b | cut -d' ' -f1) |"; done
+            echo; echo '```'; cat versions-linux-x86_64.env; echo '```'
+          } > notes.md
+          gh release create "$TAG" $bins SHA256SUMS.txt fpgstream-sources.tar.gz \
+            --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md
