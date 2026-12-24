@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 gh auth status || { echo "Run: gh auth login -s workflow" >&2; exit 1; }
-VERSION=$(./scripts/build.sh --print-versions | sed -n 's/^FFMPEG_VERSION=//p')
+VERSION=$(bash scripts/build.sh --print-versions | sed -n 's/^FFMPEG_VERSION=//p')
 TAG=v1.0.0-ffmpeg-$VERSION
 [ -d .git ] || git init -q -b main
 git add -A

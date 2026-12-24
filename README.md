@@ -14,7 +14,7 @@ are typically far larger, because they include hundreds of codecs, formats and f
 
 | Kind | Components |
 |---|---|
-| Libraries | libx264 (8-bit 4:2:0), FreeType, HarfBuzz, mbedTLS 3.6, zlib |
+| Libraries | libx264 (8-bit 4:2:0), FreeType, HarfBuzz, mbedTLS 3.6 (Linux) / Schannel (Windows), zlib |
 | Encoders | libx264, aac, rawvideo, mjpeg, wrapped_avframe |
 | Decoders | mjpeg, rawvideo, pcm_s16le, aac, wrapped_avframe |
 | Parsers | mjpeg, h264, aac |
@@ -40,8 +40,18 @@ There is no HTTP protocol: for HTTP streaming, write fragmented MP4 to `pipe:1` 
   -f flv "rtmps://a.rtmps.youtube.com/live2/$STREAM_KEY"
 ```
 
-Keep the certificate options: without them the server may not be verified. On Windows, supply a CA bundle file.
+FFmpeg 9 verifies certificates by default. The Linux build (mbedTLS) needs `-ca_file`; the Windows build uses Schannel and the system store.
 For fragmented MP4 use `-f mp4 -movflags frag_keyframe+empty_moov+default_base_moof pipe:1`.
+
+## youstream
+
+`app/main.rs` is the streamer with fpgstream embedded. Releases ship `youstream-<target>` binaries.
+Build it after fpgstream with `bash scripts/build-app.sh <target>` (needs rustup).
+
+- Linux runs fpgstream from memory. Windows extracts it once to `%TEMP%`.
+- Disk is otherwise written only when you save a permanent profile.
+- Camera exposure, gain and white balance work on Linux only, and need `v4l2-ctl` (package `v4l-utils`).
+- Linux needs `ca-certificates`; overlays need a TrueType font.
 
 ## Build from source
 

@@ -50,7 +50,7 @@ if [ "$PRINT" = 1 ]; then resolve_versions; print_versions; exit 0; fi
 case $TARGET in
   all)
     resolve_versions
-    for t in linux-x86_64 linux-aarch64 windows-x86_64; do "$0" --target "$t"; done
+    for t in linux-x86_64 linux-aarch64 windows-x86_64; do bash "$0" --target "$t"; done
     (cd "$ROOT/dist" && sha256sum fpgstream-* > SHA256SUMS.txt)
     exit 0 ;;
   linux-x86_64|linux-aarch64|windows-x86_64) ;;
@@ -66,7 +66,7 @@ if [[ $TARGET == linux-* ]] && [ ! -f /etc/alpine-release ]; then
     -e HARFBUZZ_VERSION -e X264_COMMIT -e HOST_OWNER="$(id -u):$(id -g)" \
     "$ALPINE_IMAGE" sh -c "apk add --no-cache bash build-base curl git xz bzip2 tar cmake meson ninja \
       nasm pkgconf python3 perl linux-headers file binutils coreutils font-dejavu \
-      && ./scripts/build.sh --target $TARGET"
+      && bash scripts/build.sh --target $TARGET"
 fi
 if [[ $TARGET == linux-* ]] && [ "$TARGET" != "linux-$(uname -m)" ]; then
   echo "container arch $(uname -m) does not match $TARGET" >&2; exit 1
@@ -126,6 +126,7 @@ fetch "https://github.com/madler/zlib/releases/download/v$ZLIB_VERSION/zlib-$ZLI
     ./configure --static --prefix="$PREFIX"; make -j"$JOBS"; make install
   fi )
 
+if [ -z "$HOST" ]; then # Windows uses the built-in Schannel
 echo "== mbedTLS $MBEDTLS_VERSION"
 fetch "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-$MBEDTLS_VERSION/mbedtls-$MBEDTLS_VERSION.tar.bz2"
 ( cd "mbedtls-$MBEDTLS_VERSION"
@@ -137,6 +138,7 @@ fetch "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-$MBEDTLS_VE
     -DCMAKE_INSTALL_PREFIX="$PREFIX" -DCMAKE_INSTALL_LIBDIR=lib -DENABLE_TESTING=OFF \
     -DENABLE_PROGRAMS=OFF -DMBEDTLS_FATAL_WARNINGS=OFF -DUSE_SHARED_MBEDTLS_LIBRARY=OFF
   cmake --build out -j "$JOBS"; cmake --install out )
+fi
 
 echo "== FreeType $FREETYPE_VERSION"
 fetch "https://download.savannah.gnu.org/releases/freetype/freetype-$FREETYPE_VERSION.tar.xz" \
@@ -171,17 +173,17 @@ cd "ffmpeg-$FFMPEG_VERSION"
 
 if [ -n "$HOST" ]; then
   PLATFORM=(--arch=x86_64 --target-os=mingw32 --cross-prefix="$CROSS" --enable-w32threads
-            --enable-indev=dshow,lavfi)
+            --enable-indev=dshow,lavfi --enable-schannel)
   LIBS="-lstdc++ -lws2_32 -lcrypt32 -lsecur32 -lbcrypt -lole32 -loleaut32 -lstrmiids -luuid"
 else
-  PLATFORM=(--enable-pthreads --enable-indev=v4l2,lavfi)
+  PLATFORM=(--enable-pthreads --enable-indev=v4l2,lavfi --enable-mbedtls)
   LIBS="-lstdc++ -lm -lpthread"
 fi
 
 # --disable-autodetect also disables threading, so it is re-enabled above.
 # --enable-nonfree is deliberately absent: it would make the binary undistributable.
 # testsrc2 and wrapped_avframe are required for lavfi video input and the smoke test.
-./configure "${PLATFORM[@]}" \
+./configure \
   --pkg-config=pkg-config --pkg-config-flags=--static \
   --extra-cflags="-I$PREFIX/include -ffunction-sections -fdata-sections" \
   --extra-ldflags="-L$PREFIX/lib -static -Wl,--gc-sections" \
@@ -189,7 +191,7 @@ fi
   --disable-everything --disable-autodetect --enable-static --disable-shared --enable-small \
   --disable-doc --disable-debug --disable-ffplay --disable-ffprobe \
   --enable-gpl --enable-version3 \
-  --enable-libx264 --enable-libfreetype --enable-libharfbuzz --enable-mbedtls \
+  --enable-libx264 --enable-libfreetype --enable-libharfbuzz \
   --enable-encoder=libx264,aac,rawvideo,mjpeg,wrapped_avframe \
   --enable-decoder=mjpeg,rawvideo,pcm_s16le,aac,wrapped_avframe \
   --enable-parser=mjpeg,h264,aac \
@@ -197,11 +199,14 @@ fi
   --enable-muxer=flv,mp4,null \
   --enable-protocol=file,pipe,tcp,udp,rtmp,rtmps,tls \
   --enable-filter=scale,pad,setsar,format,fps,drawtext,anullsrc,null,aformat,aresample,testsrc2 \
+  "${PLATFORM[@]}" \
   || { tail -n 60 ffbuild/config.log; exit 1; }
 
 # ---------- verification gate ----------
 # Component flags live in config_components.h (not ffbuild/config.h).
-for f in DRAWTEXT_FILTER LIBX264_ENCODER AAC_ENCODER RTMPS_PROTOCOL ANULLSRC_FILTER; do
+if [ -n "$HOST" ]; then NEED="DSHOW_INDEV SCHANNEL"; else NEED="V4L2_INDEV MBEDTLS"; fi
+for f in DRAWTEXT_FILTER LIBX264_ENCODER AAC_ENCODER RTMPS_PROTOCOL ANULLSRC_FILTER TESTSRC2_FILTER \
+         LAVFI_INDEV FLV_MUXER MP4_MUXER TCP_PROTOCOL PIPE_PROTOCOL $NEED; do
   grep -qx "#define CONFIG_$f 1" config.h config_components.h 2>/dev/null \
     || { echo "GATE FAILED: CONFIG_$f" >&2; exit 1; }
 done
@@ -221,7 +226,7 @@ else
   if readelf -l "$OUT" | grep -q INTERP; then echo "GATE FAILED: dynamic loader" >&2; exit 1; fi
   if readelf -d "$OUT" 2>/dev/null | grep -q NEEDED; then echo "GATE FAILED: shared libs" >&2; exit 1; fi
   if readelf -S "$OUT" | grep -q '\.symtab'; then echo "GATE FAILED: not stripped" >&2; exit 1; fi
-  "$ROOT/scripts/smoke.sh" "$OUT" /usr/share/fonts/dejavu/DejaVuSans.ttf
+  bash "$ROOT/scripts/smoke.sh" "$OUT" /usr/share/fonts/dejavu/DejaVuSans.ttf
 fi
 
 print_versions > "$DIST/versions-$TARGET.env"

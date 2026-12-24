@@ -12,7 +12,27 @@ permissions:
   contents: read
 
 jobs:
+  # Fails in about a minute on a missing file or a Rust error, before the long builds.
+  check-app:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          rc=0
+          for f in app/main.rs scripts/build.sh scripts/build-app.sh scripts/smoke.sh; do
+            [ -f "$f" ] || { echo "::error::missing file: $f"; rc=1; }
+          done
+          [ $rc = 0 ] || exit 1
+          touch app/ffmpeg_bin app/ffmpeg.exe
+          for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-gnu; do
+            rustup target add "$t"
+            rustc --edition 2021 --target "$t" --cfg embed_ffmpeg -A warnings --emit=metadata \
+              -o "/tmp/$t.rmeta" app/main.rs || rc=1
+          done
+          exit $rc
+
   resolve:
+    needs: check-app
     runs-on: ubuntu-24.04
     outputs:
       versions: ${{ steps.v.outputs.versions }}
@@ -68,6 +88,8 @@ jobs:
           name: windows-x86_64
           path: dist
       - shell: bash
+        env:
+          MSYS2_ARG_CONV_EXCL: "*"
         run: bash scripts/smoke.sh ./dist/fpgstream-windows-x86_64.exe 'C\:/Windows/Fonts/arial.ttf'
       - run: ./dist/youstream-windows-x86_64.exe --show-config
 
