@@ -193,7 +193,7 @@ fi
   --enable-gpl --enable-version3 \
   --enable-libx264 --enable-libfreetype --enable-libharfbuzz \
   --enable-encoder=libx264,aac,rawvideo,mjpeg,wrapped_avframe \
-  --enable-decoder=mjpeg,rawvideo,pcm_s16le,aac,wrapped_avframe \
+  --enable-decoder=mjpeg,rawvideo,pcm_u8,pcm_s16le,aac,wrapped_avframe \
   --enable-parser=mjpeg,h264,aac \
   --enable-demuxer=mjpeg,rawvideo \
   --enable-muxer=flv,mp4,null \

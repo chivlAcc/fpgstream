@@ -3,6 +3,3 @@
 fpgstream-linux-*
 *.exe
 SHA256SUMS.txt
-app/ffmpeg_bin
-app/ffmpeg.exe
-youstream-*
